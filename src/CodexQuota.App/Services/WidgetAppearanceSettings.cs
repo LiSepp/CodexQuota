@@ -11,6 +11,7 @@ public static class WidgetAppearanceSettings
 {
     private const string KeyPath = @"Software\CodexQuota";
     private const string ShowIconValueName = "ShowIcon";
+    private const string ShowTaskbarWidgetValueName = "ShowTaskbarWidget";
     private const string ShowProgressBarValueName = "ShowProgressBar";
     private const string ColorCodeTextValueName = "ColorCodeText";
     private const string ShowImminentDateValueName = "ShowImminentDate";
@@ -62,6 +63,13 @@ public static class WidgetAppearanceSettings
     {
         get => ReadBool(ShowIconValueName, defaultValue: true);
         set => WriteBool(ShowIconValueName, value);
+    }
+
+    /// <summary>Shows the injected taskbar widget; when false, CodexQuota stays silently in the system tray.</summary>
+    public static bool ShowTaskbarWidget
+    {
+        get => ReadBool(ShowTaskbarWidgetValueName, defaultValue: true);
+        set => WriteBool(ShowTaskbarWidgetValueName, value);
     }
 
     /// <summary>Shows the progress bars in the taskbar tile; percentages always remain.</summary>

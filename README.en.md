@@ -25,3 +25,4 @@ Scoped strictly to the taskbar tile (`WidgetSummary.xaml`, `WidgetSummary.xaml.c
 | Empty columns & spacing | Always added 4 columns per group; empty columns kept spacing | Only adds columns with width `> 0`, removing dead column spacing |
 | Padding & spacing | `Padding="4,3"`, `ColumnSpacing="5"` | `Padding="3,3"`, `ColumnSpacing="4"` |
 | Render & width measurement | Shared text measurement | Shares the same compact text and keeps the 3-digit percent width floor to avoid clipping |
+| Silent tray mode | Only injected a bottom taskbar widget | Added native system tray icon (`TrayIconHost`) and `ShowTaskbarWidget` toggle; when set to `0`, no taskbar widget is injected and the app stays silently in the overflow tray (`^`). Left-click opens the flyout; right-click offers Refresh / Show taskbar widget / Quit |

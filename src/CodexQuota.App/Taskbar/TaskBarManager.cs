@@ -19,6 +19,7 @@ namespace CodexQuota.Taskbar
         // doesn't allocate. Only valid until the next SnapshotWidgets call, and only used on the UI thread.
         private static readonly List<TaskBarWidget> _widgetBuffer = new();
         private static FlyoutWindow? _flyout;
+        private static TrayIconHost? _trayIcon;
         private static DispatcherQueue? _dispatcher;
         private static int? _uiThreadId;
         private static DispatcherTimer? _widgetHealthTimer;
@@ -40,16 +41,63 @@ namespace CodexQuota.Taskbar
             _uiThreadId ??= Environment.CurrentManagedThreadId;
             VerifyUiThread();
 
+            EnsureTrayIcon();
             EnsureWidgets();
 
             if (!_initialized)
             {
                 UsageCoordinator.Instance.StateChanged += OnStateChanged;
+                WidgetAppearanceSettings.Changed += OnAppearanceChanged;
                 App.Quitting += OnQuitting;
                 _initialized = true;
             }
 
             StartWidgetHealthTimer();
+        }
+
+        private static void EnsureTrayIcon()
+        {
+            if (_trayIcon is not null)
+                return;
+
+            try
+            {
+                var tray = new TrayIconHost();
+                tray.Clicked += () => _dispatcher?.TryEnqueue(() => ToggleFlyoutFromAnchor(tray.AnchorHandle));
+                tray.RefreshRequested += () => _ = UsageCoordinator.Instance.TickAsync(force: true);
+                tray.ToggleTaskbarWidgetRequested += () => _dispatcher?.TryEnqueue(() =>
+                    WidgetAppearanceSettings.ShowTaskbarWidget = !WidgetAppearanceSettings.ShowTaskbarWidget);
+                tray.QuitRequested += () => _dispatcher?.TryEnqueue(App.Quit);
+                _trayIcon = tray;
+                UpdateTrayTooltip(UsageCoordinator.Instance.LastState);
+            }
+            catch (Exception ex)
+            {
+                Log.Warning(ex, "Failed to initialize system tray icon host");
+            }
+        }
+
+        private static void OnAppearanceChanged()
+            => _dispatcher?.TryEnqueue(EnsureWidgets);
+
+        private static void UpdateTrayTooltip(UsageResult? result)
+        {
+            if (_trayIcon is null)
+                return;
+            if (result is null || !result.Ok || result.Fetch is not { } fetch)
+            {
+                _trayIcon.SetTooltip("CodexQuota");
+                return;
+            }
+
+            var usage = fetch.Usage;
+            var parts = new List<string>(2);
+            if (usage.HasPrimaryWindow)
+                parts.Add($"{QuotaDisplay.RemainingPercent(usage.Primary.UsedPercent):0}%");
+            if (usage.Secondary is { } secondary)
+                parts.Add($"{QuotaDisplay.RemainingPercent(secondary.UsedPercent):0}%");
+
+            _trayIcon.SetTooltip(parts.Count > 0 ? $"CodexQuota · {string.Join(" / ", parts)}" : "CodexQuota");
         }
 
         private static void StartWidgetHealthTimer()
@@ -92,6 +140,23 @@ namespace CodexQuota.Taskbar
             _isReconcilingWidgets = true;
             try
             {
+                if (!WidgetAppearanceSettings.ShowTaskbarWidget)
+                {
+                    if (Widgets.Count > 0)
+                    {
+                        Log.Information("ShowTaskbarWidget is false; removing taskbar widget(s) and staying in tray");
+                        foreach (var widget in Widgets.Values.ToArray())
+                        {
+                            try { widget.Dispose(); }
+                            catch (Exception ex) { Log.Warning(ex, "Failed to dispose taskbar widget"); }
+                        }
+                        Widgets.Clear();
+                        _missingHandleTicks.Clear();
+                    }
+                    PrewarmFlyout();
+                    return;
+                }
+
                 if (!TaskbarWindowTarget.TryFindAll(out var targets))
                 {
                     Log.Warning("Could not enumerate Windows taskbars; keeping existing widgets until the next health check");
@@ -301,11 +366,17 @@ namespace CodexQuota.Taskbar
         private static void ToggleFlyout(TaskBarWidget widget)
         {
             if (!widget.IsAlive) return;
+            ToggleFlyoutFromAnchor(widget.Handle);
+        }
+
+        private static void ToggleFlyoutFromAnchor(IntPtr anchorHandle)
+        {
+            if (anchorHandle == IntPtr.Zero) return;
             FlyoutWindow? flyout = null;
             try
             {
                 flyout = GetOrCreateFlyout();
-                flyout.ToggleAbove(widget.Handle);
+                flyout.ToggleAbove(anchorHandle);
             }
             catch (Exception ex)
             {
@@ -348,6 +419,7 @@ namespace CodexQuota.Taskbar
         private static void ApplyStateChanged(UsageResult result)
         {
             VerifyUiThread();
+            UpdateTrayTooltip(result);
             var coordinator = UsageCoordinator.Instance;
             var providers = coordinator.WidgetDisplayProviders;
             bool isDisplayed = providers.Contains(result.Id);
@@ -395,9 +467,12 @@ namespace CodexQuota.Taskbar
         {
             VerifyUiThread();
             UsageCoordinator.Instance.StateChanged -= OnStateChanged;
+            WidgetAppearanceSettings.Changed -= OnAppearanceChanged;
             _initialized = false;
             _widgetHealthTimer?.Stop();
             _widgetHealthTimer = null;
+            try { _trayIcon?.Dispose(); } catch { }
+            _trayIcon = null;
             try { _flyout?.Close(); } catch { }
             _flyout = null;
             _missingHandleTicks.Clear();
