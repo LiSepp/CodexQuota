@@ -43,7 +43,7 @@ namespace CodexQuota.Controls
             => WidgetAppearanceSettings.ShowProgressBar ? BarColumnWidthBarsAndPercentages : 0;
         private const double NormalizedGlyphExtent = 88;
         private const double StaleOpacity = 0.55;
-        private const int PanelColumnSpacing = 5;
+        private const int PanelColumnSpacing = 4;
         // Slack the width math reserves on top of the measured columns, so a rounding difference between
         // the analytic total and what the Grid actually arranges can never clip the last column.
         private const int WidthSlack = 2;
@@ -387,13 +387,10 @@ namespace CodexQuota.Controls
                 }
                 else
                 {
-                    // No-cap credits: single tight embedded label ("0 crédits") in the label cell,
-                    // Value empty, HasBar=false. A separate value cell would sit in the far
-                    // bar+value span while the label column stretches to the group's widest label
-                    // (the Resets line), leaving "Crédits         0".
-                    string lowered = AppStrings.Get("Labels.Credits").ToLowerInvariant();
-                    string embedded = $"{FormatCreditsValue(cost)} {lowered}";
-                    rows.Add(new WidgetUsageRow(embedded, 0, string.Empty, HasBar: false));
+                    // No-cap credits: show the raw count without the localized "Credits" label in
+                    // the compact taskbar widget. Value stays empty and HasBar=false so it renders
+                    // inline in the label cell.
+                    rows.Add(new WidgetUsageRow(FormatCreditsValue(cost), 0, string.Empty, HasBar: false));
                 }
             }
             // Reset credits share the flyout panel's count wording (Ui.ResetCreditCountOne/Count);
@@ -565,12 +562,10 @@ namespace CodexQuota.Controls
 
         private static string CountPrefix(WidgetUsageRow row)
         {
-            // Resets row shares the flyout panel's count wording ("1 reset available" /
-            // "3 resets available") via the same AppStrings keys.
+            // Compact taskbar tile shows only the numeric reset count (e.g. "1") without the
+            // localized "resets" label; the flyout panel keeps its full wording.
             if (row.LeadingCount is { } count)
-                return AppStrings.Format(
-                    count == 1 ? "Ui.ResetCreditCountOne" : "Ui.ResetCreditsCount",
-                    count.ToString("N0", CultureInfo.CurrentUICulture));
+                return count.ToString("N0", CultureInfo.CurrentUICulture);
             return AppStrings.LocalizeLabel(row.Label);
         }
 
@@ -667,7 +662,16 @@ namespace CodexQuota.Controls
             TextBlock Value,
             IReadOnlyList<Border> Markers);
 
-        private sealed record WidgetLayoutMetrics(double LabelWidth, double ResetWidth, double BarWidth, double ValueWidth);
+        private sealed record WidgetLayoutMetrics(double LabelWidth, double ResetWidth, double BarWidth, double ValueWidth)
+        {
+            public int ActiveColumnCount
+                => (LabelWidth > 0 ? 1 : 0)
+                 + (ResetWidth > 0 ? 1 : 0)
+                 + (BarWidth > 0 ? 1 : 0)
+                 + (ValueWidth > 0 ? 1 : 0);
+        }
+
+        private readonly record struct GroupColumns(int Label, int Reset, int Bar, int Value);
 
         /// <summary>
         /// The opacity for the result currently shown. Values restored from disk remain dimmed until a live
@@ -699,8 +703,8 @@ namespace CodexQuota.Controls
                 // with the first row of the group beside it — centring it there just reads as misaligned.
                 bool isSingleRowGroup = rows.Count == 1 && groupCount == 1;
                 var layout = CalculateLayoutMetrics(rows, group);
-                int firstColumn = EnsureGroupColumns(group, layout);
-                AddRow(rows[i], isSingleRowGroup ? 0 : row, firstColumn, showBars, showPercentages, barWidth, isSingleRowGroup);
+                var groupColumns = EnsureGroupColumns(group, layout);
+                AddRow(rows[i], isSingleRowGroup ? 0 : row, groupColumns, showBars, showPercentages, barWidth, isSingleRowGroup);
             }
 
             ApplyTaskbarForeground();
@@ -712,6 +716,7 @@ namespace CodexQuota.Controls
         private void ClearDynamicContent()
         {
             _renderedRows.Clear();
+            _groupColumns.Clear();
             for (int i = Panel.Children.Count - 1; i >= 0; i--)
             {
                 if (Panel.Children[i] != BadgeHost)
@@ -732,19 +737,29 @@ namespace CodexQuota.Controls
             Grid.SetColumn(BadgeHost, 0);
         }
 
-        private int EnsureGroupColumns(int group, WidgetLayoutMetrics layout)
-        {
-            const int columnsPerGroup = 4;
+        private readonly Dictionary<int, GroupColumns> _groupColumns = new();
 
-            while (Panel.ColumnDefinitions.Count < 1 + ((group + 1) * columnsPerGroup))
+        private GroupColumns EnsureGroupColumns(int group, WidgetLayoutMetrics layout)
+        {
+            if (_groupColumns.TryGetValue(group, out var existing))
+                return existing;
+
+            int AddColumnIfPositive(double width)
             {
-                Panel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(layout.LabelWidth) });
-                Panel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(layout.ResetWidth) });
-                Panel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(layout.BarWidth) });
-                Panel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(layout.ValueWidth) });
+                if (width <= 0)
+                    return -1;
+                int index = Panel.ColumnDefinitions.Count;
+                Panel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(width) });
+                return index;
             }
 
-            return 1 + (group * columnsPerGroup);
+            var columns = new GroupColumns(
+                AddColumnIfPositive(layout.LabelWidth),
+                AddColumnIfPositive(layout.ResetWidth),
+                AddColumnIfPositive(layout.BarWidth),
+                AddColumnIfPositive(layout.ValueWidth));
+            _groupColumns[group] = columns;
+            return columns;
         }
 
         /// <summary>The rows this tile draws — the full Codex row set, or the placeholder until the
@@ -764,8 +779,6 @@ namespace CodexQuota.Controls
         /// </summary>
         private int CalculateDesiredWidth(IReadOnlyList<WidgetUsageRow> rows)
         {
-            const int columnsPerGroup = 4;
-
             double total = IconColumnLogicalWidth;
             int columnCount = 1;
             int groups = (rows.Count + MaxRowsPerGroup - 1) / MaxRowsPerGroup;
@@ -775,7 +788,7 @@ namespace CodexQuota.Controls
                 var layout = CalculateLayoutMetrics(rows, group);
                 total += layout.LabelWidth + layout.ResetWidth;
                 total += layout.BarWidth + layout.ValueWidth;
-                columnCount += columnsPerGroup;
+                columnCount += layout.ActiveColumnCount;
             }
 
             double padding = Root.Padding.Left + Root.Padding.Right + WidthSlack;
@@ -872,7 +885,7 @@ namespace CodexQuota.Controls
         private void AddRow(
             WidgetUsageRow usageRow,
             int row,
-            int firstColumn,
+            GroupColumns columns,
             bool showBars,
             bool showPercentages,
             double barWidth,
@@ -955,24 +968,34 @@ namespace CodexQuota.Controls
             // It stays tracked in _renderedRows for theme updates.
             if (!usageRow.HasBar)
                 value.Visibility = Visibility.Collapsed;
-            AddToPanel(label, row, firstColumn, rowSpan);
-            AddToPanel(reset, row, firstColumn + 1, rowSpan);
-            if (showBar)
+            if (columns.Label >= 0)
+                AddToPanel(label, row, columns.Label, rowSpan);
+            if (columns.Reset >= 0)
+                AddToPanel(reset, row, columns.Reset, rowSpan);
+            if (showBar && columns.Bar >= 0 && columns.Value >= 0)
             {
                 barHost.Visibility = Visibility.Visible;
-                AddToPanel(barHost, row, firstColumn + 2, rowSpan);
-                AddToPanel(value, row, firstColumn + 3, rowSpan);
+                AddToPanel(barHost, row, columns.Bar, rowSpan);
+                AddToPanel(value, row, columns.Value, rowSpan);
+            }
+            else if (columns.Value >= 0)
+            {
+                // When bars are hidden globally (or a text-only row shares a group with a bar row),
+                // place the value right-aligned in the value column (spanning bar if present).
+                barHost.Visibility = Visibility.Collapsed;
+                if (columns.Bar >= 0)
+                {
+                    Grid.SetColumnSpan(value, 2);
+                    AddToPanel(value, row, columns.Bar, rowSpan);
+                }
+                else
+                {
+                    AddToPanel(value, row, columns.Value, rowSpan);
+                }
             }
             else
             {
-                // Text-only rows span the bar column too, right-aligned, so the value ends at the
-                // value column's right edge — flush with the percents above. When bars are hidden that
-                // column is 0-wide and the span is a no-op.
                 barHost.Visibility = Visibility.Collapsed;
-                if (usageRow.HasBar)
-                    AddToPanel(barHost, row, firstColumn + 2, rowSpan);
-                Grid.SetColumnSpan(value, 2);
-                AddToPanel(value, row, firstColumn + 2, rowSpan);
             }
 
             _renderedRows.Add(new RenderedRow(usageRow, track, bar, barWidth, label, value, markers));
@@ -1153,7 +1176,37 @@ namespace CodexQuota.Controls
                 return ResetDateDisplay.FormatLocalTime(resetWhen);
             if (string.IsNullOrWhiteSpace(row.ResetDescription))
                 return string.Empty;
-            return AppStrings.LocalizeCountdown(row.ResetDescription);
+            return FormatCompactCountdown(row.ResetDescription);
+        }
+
+        /// <summary>
+        /// Formats a countdown string ("3d 19h", "5h 20m", "45m", "now") into a compact space-free
+        /// form ("3d19h", "5h20m", "45m", "now") for the taskbar widget only. The flyout panel
+        /// continues to use <see cref="AppStrings.LocalizeCountdown"/>.
+        /// </summary>
+        internal static string FormatCompactCountdown(string countdown)
+        {
+            if (string.Equals(countdown, "now", StringComparison.OrdinalIgnoreCase))
+                return "now";
+
+            var sb = new System.Text.StringBuilder(countdown.Length);
+            foreach (var part in countdown.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+            {
+                if (part.Length < 2
+                    || !int.TryParse(part[..^1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int value))
+                {
+                    return AppStrings.LocalizeCountdown(countdown);
+                }
+
+                char unit = part[^1];
+                if (unit is not ('d' or 'h' or 'm'))
+                    return AppStrings.LocalizeCountdown(countdown);
+
+                sb.Append(value.ToString(CultureInfo.InvariantCulture));
+                sb.Append(unit);
+            }
+
+            return sb.Length > 0 ? sb.ToString() : string.Empty;
         }
 
         private void AddToPanel(FrameworkElement element, int row, int column, int rowSpan = 1)

@@ -14,8 +14,8 @@
         </TransitionCollection>
     </UserControl.Transitions>
 
-    <Grid x:Name="Root" Background="Transparent" Padding="4,3">
-        <Grid x:Name="Panel" ColumnSpacing="6" RowSpacing="3"
+    <Grid x:Name="Root" Background="Transparent" Padding="3,3">
+        <Grid x:Name="Panel" ColumnSpacing="4" RowSpacing="3"
               VerticalAlignment="Center" HorizontalAlignment="Center">
             <Grid.RowDefinitions>
                 <RowDefinition Height="17"/>
