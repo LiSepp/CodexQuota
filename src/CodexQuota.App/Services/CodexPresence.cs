@@ -11,7 +11,7 @@ namespace CodexQuota.Services;
 /// </summary>
 public sealed class CodexPresence
 {
-    private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(30);
 
     private readonly object _gate = new();
     private Timer? _timer;

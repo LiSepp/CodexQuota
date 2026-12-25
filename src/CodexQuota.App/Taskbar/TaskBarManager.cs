@@ -105,7 +105,7 @@ namespace CodexQuota.Taskbar
             if (_widgetHealthTimer != null)
                 return;
 
-            _widgetHealthTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+            _widgetHealthTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(30) };
             _widgetHealthTimer.Tick += (_, _) =>
             {
                 EnsureWidgets();
@@ -153,7 +153,6 @@ namespace CodexQuota.Taskbar
                         Widgets.Clear();
                         _missingHandleTicks.Clear();
                     }
-                    PrewarmFlyout();
                     return;
                 }
 
@@ -256,7 +255,6 @@ namespace CodexQuota.Taskbar
                 widget.Clicked += () => _dispatcher?.TryEnqueue(() => ToggleFlyout(widget));
                 Widgets[target.Handle] = widget;
                 SyncWidgetState(widget);
-                PrewarmFlyout();
                 Log.Information($"Taskbar widget created: taskbar=0x{target.Handle.ToInt64():X}, primary={target.IsPrimary}");
             }
             catch (Exception ex)

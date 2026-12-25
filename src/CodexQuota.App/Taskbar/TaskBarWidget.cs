@@ -802,8 +802,10 @@ namespace CodexQuota.Taskbar
                     preferredX = leftBound;
 
                 // Every taskbar button (app icons + system buttons) is an obstacle, so the widget can never rest
-                // on top of the app cluster (issue #17).
-                var obstacles = CollectObstacleClientRects(taskbarScreenRect, wbClient, effectiveTaskButtonRects);
+                // on top of the app cluster (issue #17). If the UIA button scan is empty (e.g. right after
+                // Explorer restarts), treat the entire ReBarWindow32 strip as an obstacle rather than
+                // placing blindly on top of Start/app icons.
+                var obstacles = CollectObstacleClientRects(taskbarScreenRect, wbClient, effectiveTaskButtonRects, barRect);
 
                 // Only ever rest inside a gap that FULLY fits the widget; if none does, don't move it into an
                 // overlap — keep the last valid spot (issue #17). First run with no fit defers placement.
@@ -886,12 +888,14 @@ namespace CodexQuota.Taskbar
         // icons plus system buttons), the Widgets/weather pill, and any other injected sibling widgets. The
         // ReBarWindow32 container is excluded — it spans the whole item area and would leave no gaps.
         // taskButtonClientRects is the cached UIA set used by every positioning pass (issue #17).
-        private List<RECT> CollectObstacleClientRects(RECT taskbarScreenRect, RECT? widgetsPillClient, List<RECT> taskButtonClientRects)
+        private List<RECT> CollectObstacleClientRects(RECT taskbarScreenRect, RECT? widgetsPillClient, List<RECT> taskButtonClientRects, RECT barClientRect)
         {
             var result = new List<RECT>();
 
+            // On Windows 11 the classic Start child window can report IsWindowVisible == false while
+            // still holding the exact Start button bounds. Include it whenever its rect is valid so
+            // the widget never covers the Start button right after an Explorer restart.
             if (hwndStart != IntPtr.Zero
-                && User32.IsWindowVisible(hwndStart)
                 && User32.GetWindowRect(hwndStart, out RECT startRect)
                 && startRect.right > startRect.left)
             {
@@ -903,7 +907,16 @@ namespace CodexQuota.Taskbar
             foreach (var bounds in GetTaskbarItemBandWindows(includeAppButtons: true, excludeContainer: true))
                 result.Add(ToTaskbarClientRect(bounds, taskbarScreenRect));
 
-            result.AddRange(taskButtonClientRects);
+            if (taskButtonClientRects.Count > 0)
+            {
+                result.AddRange(taskButtonClientRects);
+            }
+            else if (barClientRect.right > barClientRect.left)
+            {
+                // UIA returned no taskbar buttons (common right after Explorer restarts). Reserve the
+                // whole item band so the widget never lands on top of app icons.
+                result.Add(barClientRect);
+            }
 
             if (widgetsPillClient is { } pill && pill.right > pill.left)
                 result.Add(pill);
